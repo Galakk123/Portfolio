@@ -914,7 +914,7 @@ ssh admin@192.168.56.10</pre>
         <h3>Mes flux, par dossier</h3>
         <!-- À VÉRIFIER : ajoute dans Feedly exactement ces flux, puis une capture de ton tableau de bord (le guide la demande). -->
         <ul class="myfeeds" style="margin-top:16px">
-          <li><span class="fd"></span><b>Dossier « Wi-Fi 7 »</b><span>Google Actualités, recherche « Wi-Fi 7 », et une alerte Google sur « 802.11be »</span></li>
+          <li><span class="fd"></span><b>Dossier « Wi-Fi 7 »</b><span>Bing Actualités, recherche « Wi-Fi 7 », le flux Wi-Fi d’IT-Connect et une alerte Google sur « 802.11be »</span></li>
           <li><span class="fd b"></span><b>Dossier « Actualité IT pro »</b><span>LeMagIT, flux de tout le contenu</span></li>
           <li><span class="fd c"></span><b>Dossier « Cybersécurité »</b><span>IT-Connect, flux des actualités sécurité</span></li>
         </ul>
@@ -1240,50 +1240,71 @@ try{
   }
 }catch(e){}
 
-/* Flux RSS de veille */
+/* Flux RSS de veille, lus via rss2json.com (qui convertit un flux RSS en JSON).
+   Chaque dossier essaie ses sources dans l'ordre : si la première ne répond pas, la suivante prend le relais. */
 const FEEDS=[
-  {name:'Google Actualités',url:'https://news.google.com/rss/search?q=%22wi-fi+7%22&hl=fr&gl=FR&ceid=FR:fr',page:'https://news.google.com/search?q=%22wi-fi%207%22&hl=fr&gl=FR&ceid=FR:fr'},
-  {name:'LeMagIT',url:'https://www.lemagit.fr/rss/ContentSyndication.xml',page:'https://www.lemagit.fr'},
-  {name:'IT-Connect',url:'https://www.it-connect.fr/actualites/actu-securite/feed/',page:'https://www.it-connect.fr'}
+  {label:'les actualités Wi-Fi 7 sur Bing',page:'https://www.bing.com/news/search?q=%22wi-fi+7%22&setlang=fr-FR&cc=FR',src:[
+    {name:'Bing Actualités',url:'https://www.bing.com/news/search?q=%22wi-fi+7%22&format=rss&setlang=fr-FR&cc=FR'},
+    {name:'IT-Connect',url:'https://www.it-connect.fr/tag/wi-fi/feed/'}]},
+  {label:'LeMagIT',page:'https://www.lemagit.fr',src:[{name:'LeMagIT',url:'https://www.lemagit.fr/rss/ContentSyndication.xml'}]},
+  {label:'IT-Connect',page:'https://www.it-connect.fr',src:[{name:'IT-Connect',url:'https://www.it-connect.fr/actualites/actu-securite/feed/'}]}
 ];
 const feedBox=document.getElementById('liveFeed');
 const cache={};
 let feedReq=0;
+const dec=s=>{try{return new DOMParser().parseFromString(String(s||''),'text/html').documentElement.textContent}catch(e){return String(s||'')}};
+const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return ''}};
+function realLink(l){
+  l=String(l||'');
+  try{const u=new URL(l);if(/(^|\.)bing\.com$/i.test(u.hostname)){const t=u.searchParams.get('url');if(t&&/^https:\/\//i.test(t))return t}}catch(e){}
+  if(/^http:\/\/(www\.)?bing\.com\//i.test(l))l='https://'+l.slice(7);
+  return /^https:\/\//i.test(l)?l:null;
+}
+function norm(raw,s){
+  const out=[];
+  (raw||[]).forEach(it=>{
+    const link=realLink(it.link);if(!link)return;
+    const t=dec(it.title).trim();if(!t)return;
+    const dt=new Date(String(it.pubDate||'').replace(' ','T')+'Z');
+    out.push({t,link,src:s.name==='Bing Actualités'?(host(link)||s.name):s.name,time:isNaN(dt)?0:dt.getTime()});
+  });
+  return out.sort((a,b)=>b.time-a.time).slice(0,5);
+}
 function renderFallback(f){
   feedBox.textContent='';
   const p=document.createElement('p');p.className='empty';
-  p.append('Le flux en direct s’affiche une fois le site en ligne. En attendant : ');
-  const a=document.createElement('a');a.href=f.page;a.target='_blank';a.rel='noopener';a.textContent='ouvrir '+f.name+' ↗';
+  p.append('Ce flux ne répond pas pour le moment. Réessayez plus tard, ou ');
+  const a=document.createElement('a');a.href=f.page;a.target='_blank';a.rel='noopener';a.textContent='consultez '+f.label+' ↗';
   p.append(a);feedBox.appendChild(p);
 }
-function renderItems(f,items){
+function renderItems(items){
   feedBox.textContent='';
   items.forEach(it=>{
     const a=document.createElement('a');a.className='item';a.href=it.link;a.target='_blank';a.rel='noopener';
     const m=document.createElement('span');m.className='d';
-    const dt=new Date(String(it.pubDate||'').replace(' ','T')+'Z');
-    m.textContent=isNaN(dt)?'Actualité':dt.toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
-    let t=String(it.title||''),src=f.name;
-    const k=t.lastIndexOf(' - ');if(f.name==='Google Actualités'&&k>0){src=t.slice(k+3);t=t.slice(0,k)}
-    const h=document.createElement('h4');h.textContent=t;
-    const so=document.createElement('span');so.className='s';so.textContent=src+' ↗';
+    m.textContent=it.time?new Date(it.time).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):'Actualité';
+    const h=document.createElement('h4');h.textContent=it.t;
+    const so=document.createElement('span');so.className='s';so.textContent=it.src+' ↗';
     a.append(m,h,so);feedBox.appendChild(a);
   });
 }
+async function getSrc(s){
+  const r=await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(s.url));
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.status!=='ok')throw new Error(d.message||('http '+r.status));
+  const items=norm(d.items,s);
+  if(!items.length)throw new Error('vide');
+  return items;
+}
 async function loadFeed(i){
   const f=FEEDS[i],req=++feedReq;
-  if(cache[i]){renderItems(f,cache[i]);return}
+  if(cache[i]){renderItems(cache[i]);return}
   feedBox.textContent='';
   const p=document.createElement('p');p.className='empty';p.textContent='Chargement du flux…';feedBox.appendChild(p);
-  try{
-    const r=await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(f.url));
-    if(!r.ok)throw new Error('http');
-    const d=await r.json();
-    const items=(d.items||[]).filter(it=>/^https:\/\//.test(String(it.link||''))).slice(0,5);
-    if(!items.length)throw new Error('vide');
-    cache[i]=items;
-    if(req===feedReq)renderItems(f,items);
-  }catch(e){if(req===feedReq)renderFallback(f)}
+  for(const s of f.src){
+    try{const items=await getSrc(s);cache[i]=items;if(req===feedReq)renderItems(items);return}catch(e){}
+  }
+  if(req===feedReq)renderFallback(f);
 }
 const ftabs=[...document.querySelectorAll('.ftabs .fbtn')];
 ftabs.forEach(b=>b.addEventListener('click',()=>{
